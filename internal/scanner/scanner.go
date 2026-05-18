@@ -84,6 +84,39 @@ func (s *Scanner) Scan() ([]model.Skill, error) {
 	return skills, nil
 }
 
+// DiscoverSkills returns all skills found in SkillHubDir (public wrapper).
+func (s *Scanner) DiscoverSkills() ([]model.Skill, error) {
+	return s.discoverSkills()
+}
+
+// AddBinding creates a symlink for skillName inside <projectDir>/.codebuddy/skills/.
+// It creates the target directory if it does not exist and skips creation if the
+// symlink already exists.
+func (s *Scanner) AddBinding(skillName, projectDir string) error {
+	skillPath := filepath.Join(s.SkillHubDir, skillName)
+	if _, err := os.Stat(skillPath); err != nil {
+		return fmt.Errorf("skill %q not found in skill-hub: %w", skillName, err)
+	}
+
+	targetDir := filepath.Join(projectDir, ".codebuddy", "skills")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return fmt.Errorf("creating skills dir %q: %w", targetDir, err)
+	}
+
+	linkPath := filepath.Join(targetDir, skillName)
+	if info, err := os.Lstat(linkPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("binding already exists: %s", linkPath)
+		}
+		return fmt.Errorf("path already exists and is not a symlink: %s", linkPath)
+	}
+
+	if err := os.Symlink(skillPath, linkPath); err != nil {
+		return fmt.Errorf("creating symlink: %w", err)
+	}
+	return nil
+}
+
 // RemoveBinding deletes the symlink at the given path.
 // It verifies the path is actually a symlink before removing.
 func (s *Scanner) RemoveBinding(symlinkPath string) error {
