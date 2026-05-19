@@ -1,0 +1,6 @@
+# Go 编译产物
+/bin/skill-hub-bin
+
+# 后台进程日志/PID
+*.log
+*.pid

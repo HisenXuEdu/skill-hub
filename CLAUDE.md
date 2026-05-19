@@ -8,29 +8,40 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build & Run
 
+项目结构：launcher 脚本放在 `script/`，编译产物放在 `bin/`，根目录只保留 `install.sh` 作为用户入口。
+
 ```bash
-# Build
-go build -o skill-hub .
+# Build（产物输出到 bin/skill-hub-bin）
+go build -o bin/skill-hub-bin .
 
 # Run directly
-./skill-hub -skills /path/to/skills -search /path/to/projects -port 9090
+./bin/skill-hub-bin -skills /path/to/skills -search /path/to/projects -port 9090
 
-# Launcher script (background process management)
-./skill-hub.sh           # Start and open browser
-./skill-hub.sh --stop    # Stop the service
-./skill-hub.sh --status  # Check running status
-./skill-hub.sh --log     # Tail the log file
+# Launcher script (background process management + CLI 透传)
+./script/skill-hub.sh              # Start and open browser
+./script/skill-hub.sh --stop       # Stop the service
+./script/skill-hub.sh --status     # Check running status
+./script/skill-hub.sh --log        # Tail the log file
+./script/skill-hub.sh --rebuild    # 重新编译 bin/skill-hub-bin
+./script/skill-hub.sh list         # 透传给二进制：列出所有 skills
+./script/skill-hub.sh add pdf      # 透传给二进制：绑定 skill
+
+# 一键安装：编译 + 把 script/skill-hub.sh 软链成 `skill-hub` 放进 PATH
+./install.sh
+./install.sh --uninstall
 ```
+
+安装后，任何目录直接敲 `skill-hub <subcmd>`。
 
 ### Subcommands
 
 ```bash
-# 列出所有可用 skills（名称 + 包含的文件）
-./skill-hub [flags] list
+# 列出所有可用 skills（带序号、按修改时间倒序展示）
+./bin/skill-hub-bin [flags] list
 
 # 在指定项目目录的 .codebuddy/skills/ 下创建指向该 skill 的符号链接
 # project-dir 默认为当前目录 "."
-./skill-hub [flags] add <skill-name> [project-dir]
+./bin/skill-hub-bin [flags] add <skill-name> [project-dir]
 ```
 
 ### CLI Flags (defined in `main.go`)
@@ -46,7 +57,7 @@ go build -o skill-hub .
 
 The project is split into three internal packages under `internal/`:
 
-- **`model/`** — Data structures: `Skill` (name, path, files, bindings) and `Binding` (project name/path, symlink path)
+- **`model/`** — Data structures: `Skill` (name, path, files, mod_time, bindings) and `Binding` (project name/path, symlink path)
 - **`scanner/`** — Walks `SkillHubDir` to find skills (each subdirectory = one skill), then scans `SearchRoot` for symlinks in `.claude/skills` or `.codebuddy/skills` dirs. Resolves symlink targets with `filepath.EvalSymlinks()` (handles macOS `/tmp → /private/tmp`). `RemoveBinding()` validates a symlink points into the skill-hub before deleting.
 - **`server/`** — Minimal HTTP server serving a single-page app. The entire UI is embedded as a string constant in `page.go`.
 

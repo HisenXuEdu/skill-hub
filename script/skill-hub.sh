@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
 # skill-hub launcher
-# 一键启动 skill-hub：未启动则后台拉起，已启动则直接打开网页。
+# 一键入口：管理后台 Web 服务，并把其它子命令透传给真二进制。
 #
 # 用法:
-#   skill-hub              # 启动（或唤起）并打开浏览器
+#   skill-hub              # 启动（或唤起）Web 并打开浏览器
 #   skill-hub --stop       # 停止后台进程
 #   skill-hub --status     # 查看运行状态
 #   skill-hub --log        # tail 后台日志
-#   skill-hub <其它参数>   # 透传给 skill-hub 二进制（仅在首次启动时生效）
+#   skill-hub --rebuild    # 重新编译真二进制（skill-hub-bin）
+#   skill-hub <subcmd> ... # 其它一律透传给真二进制（前台运行）
+#                          # 例如: skill-hub list / skill-hub add pdf
 
 set -u
 
-BIN="/Users/hisen/go/src/skill-hub/skill-hub"
-SRC_DIR="/Users/hisen/go/src/skill-hub"
+# 该脚本可被软链到 PATH 里，需先解析真实路径再推导项目根
+SCRIPT_SRC="${BASH_SOURCE[0]}"
+while [[ -L "${SCRIPT_SRC}" ]]; do
+  link_dir="$( cd "$( dirname "${SCRIPT_SRC}" )" && pwd )"
+  SCRIPT_SRC="$( readlink "${SCRIPT_SRC}" )"
+  [[ "${SCRIPT_SRC}" != /* ]] && SCRIPT_SRC="${link_dir}/${SCRIPT_SRC}"
+done
+SCRIPT_DIR="$( cd "$( dirname "${SCRIPT_SRC}" )" && pwd )"   # .../skill-hub/script
+SRC_DIR="$( cd "${SCRIPT_DIR}/.." && pwd )"                  # .../skill-hub
+BIN_NAME="skill-hub-bin"
+BIN="${SRC_DIR}/bin/${BIN_NAME}"
 PORT=9090
 URL="http://localhost:${PORT}"
 LOG="/tmp/skill-hub.log"
@@ -63,19 +74,33 @@ cmd_log() {
   exec tail -f "${LOG}"
 }
 
-ensure_binary() {
-  if [[ -x "${BIN}" ]]; then
-    return 0
-  fi
-  echo "skill-hub binary not found at ${BIN}, trying to build..."
+# build_binary: 在 SRC_DIR 里编译产物到 ${BIN} (即 bin/skill-hub-bin)
+build_binary() {
   if [[ ! -d "${SRC_DIR}" ]]; then
     echo "source dir ${SRC_DIR} does not exist"
     return 1
   fi
-  ( cd "${SRC_DIR}" && go build -o skill-hub . ) || {
+  mkdir -p "${SRC_DIR}/bin"
+  ( cd "${SRC_DIR}" && go build -o "bin/${BIN_NAME}" . ) || {
     echo "build failed"
     return 1
   }
+}
+
+ensure_binary() {
+  [[ -x "${BIN}" ]] && return 0
+  echo "skill-hub binary not found at ${BIN}, building..."
+  build_binary
+}
+
+cmd_rebuild() {
+  echo "rebuilding ${BIN} ..."
+  build_binary || return 1
+  echo "rebuilt: ${BIN}"
+  # 如果服务在运行，提示一下需要重启才生效
+  if is_listening; then
+    echo "note: a running instance is using the old binary. Run 'skill-hub --stop' then 'skill-hub' to reload."
+  fi
 }
 
 cmd_start() {
@@ -114,14 +139,26 @@ cmd_start() {
   return 1
 }
 
-case "${1:-}" in
-  --stop|stop)     cmd_stop ;;
-  --status|status) cmd_status ;;
-  --log|log)       cmd_log ;;
+# 判断第一个参数：
+# - 脚本自有管理命令 → 各自处理
+# - 空 / 以 '-' 开头的 flag → 启动 Web（flag 一并透传给二进制）
+# - 其它（被视为子命令）→ 透传给真二进制，前台执行
+first="${1:-}"
+case "${first}" in
+  --stop|stop)         cmd_stop ;;
+  --status|status)     cmd_status ;;
+  --log|log)           cmd_log ;;
+  --rebuild|rebuild)   cmd_rebuild ;;
   -h|--help|help)
-    sed -n '2,9p' "$0"
+    sed -n '2,12p' "$0"
+    ;;
+  ""|-*)
+    # 空参数 或 仅 flag（如 -port 8080）→ 启动 Web
+    cmd_start "$@"
     ;;
   *)
-    cmd_start "$@"
+    # 未知非 flag 参数视为子命令，透传给二进制
+    ensure_binary || exit 1
+    exec "${BIN}" "$@"
     ;;
 esac

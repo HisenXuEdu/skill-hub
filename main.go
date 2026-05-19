@@ -6,7 +6,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/hisen/skill-hub/internal/scanner"
 	"github.com/hisen/skill-hub/internal/server"
@@ -76,7 +78,8 @@ func main() {
 	}
 }
 
-// cmdList prints all available skills to stdout.
+// cmdList prints all available skills to stdout in a tidy table:
+// "#", "NAME", "MODIFIED". Sorted by modification time descending.
 func cmdList(sc *scanner.Scanner) {
 	skills, err := sc.DiscoverSkills()
 	if err != nil {
@@ -86,14 +89,28 @@ func cmdList(sc *scanner.Scanner) {
 		fmt.Println("No skills found in", sc.SkillHubDir)
 		return
 	}
-	fmt.Printf("Skills in %s:\n", sc.SkillHubDir)
-	for _, sk := range skills {
-		if len(sk.Files) > 0 {
-			fmt.Printf("  %-30s  (%s)\n", sk.Name, strings.Join(sk.Files, ", "))
-		} else {
-			fmt.Printf("  %s\n", sk.Name)
+
+	// 按修改时间倒序：最新在前；时间相同按名字升序
+	sort.SliceStable(skills, func(i, j int) bool {
+		if !skills[i].ModTime.Equal(skills[j].ModTime) {
+			return skills[i].ModTime.After(skills[j].ModTime)
 		}
+		return skills[i].Name < skills[j].Name
+	})
+
+	fmt.Printf("Skills in %s:\n\n", sc.SkillHubDir)
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "#\tNAME\tMODIFIED")
+	fmt.Fprintln(tw, "-\t----\t--------")
+	for i, sk := range skills {
+		modified := "-"
+		if !sk.ModTime.IsZero() {
+			modified = sk.ModTime.Format("2006-01-02 15:04:05")
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\n", i+1, sk.Name, modified)
 	}
+	_ = tw.Flush()
 }
 
 // cmdAdd creates a symlink for the named skill in <projectDir>/.codebuddy/skills/.

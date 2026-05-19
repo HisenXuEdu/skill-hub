@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hisen/skill-hub/internal/model"
 )
@@ -162,10 +163,16 @@ func (s *Scanner) discoverSkills() ([]model.Skill, error) {
 		skillPath := filepath.Join(s.SkillHubDir, entry.Name())
 		files, _ := listFiles(skillPath)
 
+		var modTime time.Time
+		if info, err := os.Stat(skillPath); err == nil {
+			modTime = info.ModTime()
+		}
+
 		skills = append(skills, model.Skill{
 			Name:     entry.Name(),
 			Path:     skillPath,
 			Files:    files,
+			ModTime:  modTime,
 			Bindings: []model.Binding{},
 		})
 	}
