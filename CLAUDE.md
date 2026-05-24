@@ -39,7 +39,7 @@ go build -o bin/skill-hub-bin .
 # 列出所有可用 skills（带序号、按修改时间倒序展示）
 ./bin/skill-hub-bin [flags] list
 
-# 在指定项目目录的 .codebuddy/skills/ 下创建指向该 skill 的符号链接
+# 直接在指定项目目录下创建指向该 skill 的符号链接（即 <project-dir>/<skill-name>）
 # project-dir 默认为当前目录 "."
 ./bin/skill-hub-bin [flags] add <skill-name> [project-dir]
 ```
@@ -48,17 +48,19 @@ go build -o bin/skill-hub-bin .
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-skills` | `/Users/hisen/go/src/skills` | Central skill hub directory |
-| `-search` | `/Users/hisen/go/src` | Root to scan for project bindings |
+| `-skills` | First existing of `$SKILL_HUB_SKILLS`, `~/go/src/skills`, `~/skills`, `~/.codebuddy/skills` (last one is created if missing) | Central skill hub directory |
+| `-search` | First existing of `$SKILL_HUB_SEARCH`, `~/go/src`, `~/projects`, `~` | Root to scan for project bindings |
 | `-global` | `~/.codebuddy/skills` | Global skills directory |
 | `-port` | `9090` | HTTP server port |
+
+Defaults are derived from `$HOME` / env vars at runtime — no path is hardcoded, so the same binary works across macOS / Linux / different users.
 
 ## Architecture
 
 The project is split into three internal packages under `internal/`:
 
 - **`model/`** — Data structures: `Skill` (name, path, files, mod_time, bindings) and `Binding` (project name/path, symlink path)
-- **`scanner/`** — Walks `SkillHubDir` to find skills (each subdirectory = one skill), then scans `SearchRoot` for symlinks in `.claude/skills` or `.codebuddy/skills` dirs. Resolves symlink targets with `filepath.EvalSymlinks()` (handles macOS `/tmp → /private/tmp`). `RemoveBinding()` validates a symlink points into the skill-hub before deleting.
+- **`scanner/`** — Walks `SkillHubDir` to find skills (each subdirectory = one skill), then scans `SearchRoot` for symlinks pointing into the hub. For each project it inspects three locations: `<project>/`, `<project>/.claude/skills/` and `<project>/.codebuddy/skills/`. Resolves symlink targets with `filepath.EvalSymlinks()` (handles macOS `/tmp → /private/tmp`). `RemoveBinding()` validates a symlink points into the skill-hub before deleting.
 - **`server/`** — Minimal HTTP server serving a single-page app. The entire UI is embedded as a string constant in `page.go`.
 
 ### REST API
@@ -80,7 +82,8 @@ skills/
 
 # Per-project bindings (symlinks into the skills store)
 project/
-└── .claude/skills/    ← or .codebuddy/skills/
+├── skill-name -> /path/to/skills/skill-name   ← new default (placed at project root)
+└── .claude/skills/    ← legacy locations still scanned (also .codebuddy/skills/)
     └── skill-name -> /path/to/skills/skill-name
 ```
 

@@ -9,7 +9,7 @@
 #   skill-hub --log        # tail 后台日志
 #   skill-hub --rebuild    # 重新编译真二进制（skill-hub-bin）
 #   skill-hub <subcmd> ... # 其它一律透传给真二进制（前台运行）
-#                          # 例如: skill-hub list / skill-hub add pdf
+#                          # 例如: skill-hub list / skill-hub add pdf / skill-hub config
 
 set -u
 
@@ -104,14 +104,39 @@ cmd_rebuild() {
 }
 
 cmd_start() {
+  ensure_binary || return 1
+
+  # 先判断是否需要做首次交互式 setup：配置文件不存在 → 先让用户填两个路径。
+  # 这一步要放在 is_listening 检查之前，否则旧进程占着端口会让我们误以为"已经在跑"。
+  local cfg
+  cfg="$( "${BIN}" config path 2>/dev/null )"
+  if [[ -n "${cfg}" && ! -f "${cfg}" ]]; then
+    # 若有旧进程在跑（很可能是没配置就被启起来的），先停掉再交互
+    if is_listening; then
+      echo "detected a running skill-hub but no config file at ${cfg}"
+      echo "stopping the old instance to run first-time setup..."
+      cmd_stop
+    fi
+    echo "first-time setup: configuring skill-hub paths..."
+    # 用专门的 `config init` 子命令触发交互式 setup：
+    #   - 它不会输出无关内容到 stdout，所以理论上可以安全重定向
+    #   - 但我们这里**故意不重定向 stdout**，因为 isInteractive() 同时检查
+    #     stdin 和 stdout 是否都是 tty —— stdout 一旦被重定向就会回退到
+    #     非交互模式，prompt 不会出现，用户会看到"什么都没发生就卡住"。
+    if ! "${BIN}" config init; then
+      echo "setup aborted, see prompts above"
+      return 1
+    fi
+    [[ -f "${cfg}" ]] && echo "config saved to ${cfg}"
+    echo
+  fi
+
   # 已启动 → 直接打开网页
   if is_listening; then
     echo "skill-hub already running on ${URL}"
-    open "${URL}"
+    open "${URL}" 2>/dev/null || true
     return 0
   fi
-
-  ensure_binary || return 1
 
   echo "starting skill-hub..."
   # 后台启动并脱离当前终端
@@ -150,7 +175,7 @@ case "${first}" in
   --log|log)           cmd_log ;;
   --rebuild|rebuild)   cmd_rebuild ;;
   -h|--help|help)
-    sed -n '2,12p' "$0"
+    sed -n '2,13p' "$0"
     ;;
   ""|-*)
     # 空参数 或 仅 flag（如 -port 8080）→ 启动 Web

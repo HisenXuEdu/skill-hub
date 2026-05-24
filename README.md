@@ -3,7 +3,7 @@
 一个用 Go 标准库实现的小型 Web 工具，用来集中管理"skill"（可复用的代码/文档目录）并把它们以**符号链接**的形式绑定到具体项目里。
 
 - **中心 skills 目录**：所有 skill 的真身（例如 `~/go/src/skills/`），每个 skill 是一个子目录
-- **项目绑定**：在项目根的 `.codebuddy/skills/` 或 `.claude/skills/` 下创建符号链接指向 skill
+- **项目绑定**：在项目根目录下直接创建符号链接指向 skill（也兼容老路径 `.codebuddy/skills/` 和 `.claude/skills/`）
 - **Web UI**：浏览器里查看哪些项目绑定了哪些 skill，并能一键解绑
 - **CLI**：`skill-hub list` / `skill-hub add <skill> [project-dir]`
 
@@ -88,6 +88,7 @@ rm bin/skill-hub-bin
 | `skill-hub --help` | 显示帮助 |
 | `skill-hub list` | 列出中心 skills 目录下的所有 skill |
 | `skill-hub add <skill> [project-dir]` | 在项目里创建指向该 skill 的符号链接 |
+| `skill-hub config [show\|path\|set\|reset]` | 查看/修改/重置持久化的路径配置 |
 | `skill-hub <flags>` | 仅 flag 时按"启动 Web"处理，flag 透传给二进制 |
 | `skill-hub <其它>` | 透传给真二进制，前台执行 |
 
@@ -105,6 +106,7 @@ skill-hub
 - 中心 skills 目录下的所有 skill
 - 每个 skill 被哪些项目绑定（带 `.codebuddy/skills/...` 或 `.claude/skills/...` 路径）
 - 一键删除某个绑定（仅删除符号链接，不动 skill 本体）
+- 右上角齿轮按钮里可直接编辑 `skills_dir` / `search_root`：保存后**立即热更新生效**并写入配置文件，无需重启服务
 
 ### 列出所有 skills
 
@@ -126,7 +128,7 @@ skill-hub list
 ### 绑定 skill 到项目
 
 ```bash
-# 在当前目录创建 .codebuddy/skills/pdf → /path/to/skills/pdf
+# 在当前目录创建 ./pdf → /path/to/skills/pdf
 skill-hub add pdf
 
 # 指定项目目录
@@ -136,10 +138,42 @@ skill-hub add pdf ~/projects/my-app
 成功输出：
 
 ```
-Added skill "pdf" → /Users/hisen/projects/my-app/.codebuddy/skills/pdf
+Added skill "pdf" → /Users/hisen/projects/my-app/pdf
 ```
 
 ### 自定义中心目录 / 端口
+
+#### 首次启动会交互式让你输入两个路径
+
+第一次跑 `skill-hub`（或 `skill-hub list`、`skill-hub config show` 之外的任何命令）时，会在终端里弹出问答：
+
+```
+First-time setup: please provide two paths (press Enter to accept the suggested default).
+  Skills directory (where individual skill folders live)
+    [/Users/you/go/src/skills]:
+  Search root (parent dir whose subdirs are scanned for project bindings)
+    [/Users/you/go/src]:
+```
+
+直接回车接受建议值，或输入自己的路径（支持 `~` 展开）。输入完成后会保存到：
+
+```
+$XDG_CONFIG_HOME/skill-hub/config.toml   # 通常 ~/.config/skill-hub/config.toml
+```
+
+之后每次启动都直接读这个文件，不再提示。
+
+#### 管理配置
+
+```bash
+skill-hub config             # = config show，查看当前配置 + 文件路径
+skill-hub config path        # 仅打印配置文件路径
+skill-hub config set skills_dir ~/skills          # 修改某一项
+skill-hub config set search_root ~/projects
+skill-hub config reset       # 删除配置文件，下次启动重新交互
+```
+
+#### 用 flag / 环境变量临时覆盖
 
 启动 Web 时可传 flag（必须写在子命令前）：
 
@@ -147,12 +181,17 @@ Added skill "pdf" → /Users/hisen/projects/my-app/.codebuddy/skills/pdf
 skill-hub -skills ~/skills -search ~/projects -port 8080
 ```
 
-| Flag | 默认值 | 说明 |
-|------|--------|------|
-| `-skills` | `/Users/hisen/go/src/skills` | 中心 skills 目录 |
-| `-search` | `/Users/hisen/go/src` | 扫描项目绑定的根目录 |
-| `-global` | `~/.codebuddy/skills` | 额外扫描的全局 skills 目录（逗号分隔） |
-| `-port` | `9090` | Web UI 端口 |
+flag 和环境变量只是**临时覆盖**，不会写入配置文件。
+
+| Flag | 说明 |
+|------|------|
+| `-skills` | 中心 skills 目录（覆盖配置文件 / `$SKILL_HUB_SKILLS`） |
+| `-search` | 扫描项目绑定的根目录（覆盖配置文件 / `$SKILL_HUB_SEARCH`） |
+| `-config` | 配置文件路径，默认 `~/.config/skill-hub/config.toml` |
+| `-global` | 额外扫描的全局 skills 目录（默认 `~/.codebuddy/skills`，逗号分隔） |
+| `-port` | Web UI 端口（默认 `9090`） |
+
+**优先级**（高到低）：命令行 flag → 环境变量 → 配置文件 → 交互式提示 → 兜底默认（`~/.codebuddy/skills` / `$HOME`，仅非交互场景如 CI）。
 
 ---
 
@@ -167,9 +206,10 @@ skills/
 └── mysql-cli/
     └── SKILL.md
 
-# 项目侧绑定（符号链接指回中心仓库）
+# 项目侧绑定（符号链接指回中心仓库，新版默认放在项目根）
 my-project/
-└── .codebuddy/skills/        # 或 .claude/skills/
+├── pdf -> /path/to/skills/pdf
+└── .codebuddy/skills/        # 老路径仍兼容（.claude/skills/ 同理）
     └── pdf -> /path/to/skills/pdf
 ```
 
@@ -215,6 +255,8 @@ skill-hub/
 GET    /                                 → 内嵌 HTML SPA
 GET    /api/skills                       → JSON: [{name, path, files, bindings:[...]}]
 DELETE /api/bindings?path=<symlink_path> → 删除一个绑定（符号链接）
+GET    /api/config                       → {skills_dir, search_root, config_path}
+PUT    /api/config                       → body: {skills_dir, search_root}; 校验通过后热更新 Scanner + 落盘
 ```
 
 ---
