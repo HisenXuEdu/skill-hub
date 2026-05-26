@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -81,8 +82,18 @@ func main() {
 			}
 			cmdAdd(sc, skillName, projectDir)
 			return
+		case "pull":
+			cmdPull(sc.SkillHubDir)
+			return
+		case "push":
+			msg := "update skills"
+			if len(args) >= 2 {
+				msg = strings.Join(args[1:], " ")
+			}
+			cmdPush(sc.SkillHubDir, msg)
+			return
 		default:
-			fmt.Fprintf(os.Stderr, "unknown command %q\n\nAvailable commands: list, add, config\n", args[0])
+			fmt.Fprintf(os.Stderr, "unknown command %q\n\nAvailable commands: list, add, pull, push, config\n", args[0])
 			os.Exit(1)
 		}
 	}
@@ -388,9 +399,6 @@ func cmdConfig(path string, args []string, home string) {
 		}
 		fmt.Printf("updated %s: %s = %q\n", path, key, val)
 
-	case "path":
-		fmt.Println(path)
-
 	case "init":
 		// 仅触发 resolvePaths（含必要的交互式提示）并落盘。
 		// 设计目标：launcher 脚本的"首次 setup"专用入口——
@@ -512,4 +520,36 @@ func isInteractive() bool {
 		return false
 	}
 	return true
+}
+
+// cmdPull runs `git pull` in the skills directory.
+func cmdPull(skillsDir string) {
+	fmt.Printf("pulling skills repo: %s\n", skillsDir)
+	runGit(skillsDir, "pull")
+}
+
+// cmdPush stages all changes, commits, and pushes the skills directory.
+func cmdPush(skillsDir, msg string) {
+	fmt.Printf("pushing skills repo: %s\n", skillsDir)
+	runGit(skillsDir, "add", "-A")
+	// Check if there's anything to commit
+	cmd := exec.Command("git", "diff", "--cached", "--quiet")
+	cmd.Dir = skillsDir
+	if err := cmd.Run(); err == nil {
+		fmt.Println("nothing to commit, working tree clean")
+		return
+	}
+	runGit(skillsDir, "commit", "-m", msg)
+	runGit(skillsDir, "push")
+}
+
+// runGit executes a git command in the given directory, streaming output to stdout/stderr.
+func runGit(dir string, args ...string) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		log.Fatalf("git %s: %v", strings.Join(args, " "), err)
+	}
 }

@@ -97,9 +97,11 @@ cmd_rebuild() {
   echo "rebuilding ${BIN} ..."
   build_binary || return 1
   echo "rebuilt: ${BIN}"
-  # 如果服务在运行，提示一下需要重启才生效
+  # 如果服务在运行，自动重启使新二进制生效
   if is_listening; then
-    echo "note: a running instance is using the old binary. Run 'skill-hub --stop' then 'skill-hub' to reload."
+    echo "restarting service..."
+    cmd_stop
+    cmd_start
   fi
 }
 
