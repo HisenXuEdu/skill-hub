@@ -52,11 +52,11 @@ func main() {
 
 	// skills 目录若不存在则尝试创建，避免 EvalSymlinks 直接失败
 	if err := ensureDir(skillsDir); err != nil {
-		log.Fatalf("preparing skills dir %q: %v\nhint: run `skill-hub config reset` then start again to reconfigure", skillsDir, err)
+		log.Fatalf("preparing skills dir %q: %v\nhint: run `skill-hub config init --all` to reconfigure", skillsDir, err)
 	}
 	// search 根目录若不存在，给明确提示
 	if _, err := os.Stat(searchRoot); err != nil {
-		log.Fatalf("search root %q does not exist: %v\nhint: run `skill-hub config reset` then start again to reconfigure", searchRoot, err)
+		log.Fatalf("search root %q does not exist: %v\nhint: run `skill-hub config init --all` to reconfigure", searchRoot, err)
 	}
 
 	sc, err := scanner.New(skillsDir, searchRoot, globalDirs...)
@@ -145,7 +145,7 @@ func resolvePaths(flagSkills, flagSearch, flagGlobal, configPath, home, defaultG
 		return "", "", nil, fmt.Errorf("load config: %w", err)
 	}
 
-	// 是否需要回写配置：只有当配置文件原本缺这两个值（首次 / reset 之后）
+	// 是否需要回写配置：只有当配置文件原本缺这两个值（首次 / `init` 之后）
 	// 才把这次解析出来的写回去；用户用 flag / env 临时覆盖不应污染配置。
 	needSave := cfg.SkillsDir == "" || cfg.SearchRoot == ""
 
@@ -333,7 +333,7 @@ func promptOne(r *bufio.Reader, label, def string) (string, error) {
 	}
 }
 
-// cmdConfig 实现 `skill-hub config [show|reset|set ...]` 子命令。
+// cmdConfig 实现 `skill-hub config [show|path|set|init]` 子命令。
 func cmdConfig(path string, args []string, home string) {
 	sub := "show"
 	if len(args) > 0 {
@@ -354,16 +354,9 @@ func cmdConfig(path string, args []string, home string) {
 		fmt.Printf("  search_root = %q\n", cfg.SearchRoot)
 		fmt.Printf("  global_dirs = %q\n", cfg.GlobalDirs)
 
-	case "reset":
-		if err := os.Remove(path); err != nil {
-			if os.IsNotExist(err) {
-				fmt.Printf("config file %s does not exist, nothing to remove\n", path)
-				return
-			}
-			log.Fatalf("config reset: %v", err)
-		}
-		fmt.Printf("removed %s\n", path)
-		fmt.Println("next start will prompt for paths again")
+	case "path":
+		// 仅打印配置文件路径，便于脚本里 `cat $(skill-hub config path)`
+		fmt.Println(path)
 
 	case "set":
 		if len(args) < 3 {
@@ -415,11 +408,46 @@ func cmdConfig(path string, args []string, home string) {
 		fmt.Printf("updated %s: %s = %q\n", path, key, val)
 
 	case "init":
-		// 仅触发 resolvePaths（含必要的交互式提示）并落盘。
+		// 强制"重新初始化"：先把配置文件里的 skills_dir / search_root 清空，
+		// （`--all` 时连 global_dirs 一起清）
+		// 然后让 resolvePaths 走交互式提问（终端环境）或非交互兜底（脚本环境），
+		// 最后把结果写回配置文件。
+		//
 		// 设计目标：launcher 脚本的"首次 setup"专用入口——
 		//   - stdout 不输出任何无关内容（调用方可以放心重定向）
 		//   - 提示 / 进度信息全走 stderr，确保即便 stdout 重定向了用户也能看见
 		//   - 不会去扫 skills 目录、不会启动 server
+		all := false
+		for _, a := range args[1:] {
+			switch a {
+			case "--all", "-a":
+				all = true
+			default:
+				fmt.Fprintf(os.Stderr, "unknown flag for `config init`: %q\n", a)
+				fmt.Fprintln(os.Stderr, "usage: skill-hub config init [--all]")
+				os.Exit(1)
+			}
+		}
+		if cfg, err := config.Load(path); err == nil {
+			changed := false
+			if cfg.SkillsDir != "" {
+				cfg.SkillsDir = ""
+				changed = true
+			}
+			if cfg.SearchRoot != "" {
+				cfg.SearchRoot = ""
+				changed = true
+			}
+			if all && cfg.GlobalDirs != "" {
+				cfg.GlobalDirs = ""
+				changed = true
+			}
+			if changed {
+				if err := config.Save(path, cfg); err != nil {
+					fmt.Fprintf(os.Stderr, "skill-hub: warning: cannot clear existing config: %v\n", err)
+				}
+			}
+		}
 		defaultGlobal := filepath.Join(home, ".codebuddy", "skills")
 		skills, search, globals, err := resolvePaths(flagUnset, flagUnset, flagUnset, path, home, defaultGlobal)
 		if err != nil {
@@ -435,9 +463,8 @@ func cmdConfig(path string, args []string, home string) {
 		fmt.Fprintf(os.Stderr, "unknown config subcommand %q\n\nUsage:\n", sub)
 		fmt.Fprintln(os.Stderr, "  skill-hub config [show]                  # 显示当前配置")
 		fmt.Fprintln(os.Stderr, "  skill-hub config path                    # 打印配置文件路径")
-		fmt.Fprintln(os.Stderr, "  skill-hub config init                    # 触发首次交互式 setup（写入配置文件）")
+		fmt.Fprintln(os.Stderr, "  skill-hub config init [--all]            # 重置 skills_dir/search_root（--all 连 global_dirs 一起清）并重新解析")
 		fmt.Fprintln(os.Stderr, "  skill-hub config set <key> <value>       # 修改某个键")
-		fmt.Fprintln(os.Stderr, "  skill-hub config reset                   # 删除配置文件")
 		os.Exit(1)
 	}
 }
@@ -655,7 +682,7 @@ const bashCompletionScript = `# bash completion for skill-hub  -*- shell-script 
 #
 # 设计：第一个词补"动词"，之后按动词进入子状态机。
 #   add <skill> [project-dir]   skill 列表实时来自 ` + "`" + `skill-hub __skills` + "`" + `
-#   config <show|path|set|reset|init>
+#   config <show|path|set|init>
 #   config set <skills_dir|search_root|global_dirs> <path>
 #   completion <bash|zsh|fish>
 
@@ -725,7 +752,7 @@ _skill_hub_complete() {
         esac
       done
       if [[ -z "$sub" ]]; then
-        COMPREPLY=( $(compgen -W "show path set reset init" -- "$cur") )
+        COMPREPLY=( $(compgen -W "show path set init" -- "$cur") )
         return 0
       fi
       case "$sub" in
@@ -798,7 +825,7 @@ _skill_hub() {
     '--rebuild:拉取最新代码并重新编译'
     '--help:显示帮助'
   )
-  subcfg=(show path set reset init)
+  subcfg=(show path set init)
   shells=(bash zsh fish)
   setkeys=(skills_dir search_root global_dirs)
 
@@ -939,7 +966,7 @@ complete -c skill-hub -F -n "test (__skill_hub_verb) = add; and test (__skill_hu
 
 # config <sub>
 complete -c skill-hub -f -n "test (__skill_hub_verb) = config; and test (__skill_hub_after_verb_count config) = 0" \
-    -a "show path set reset init"
+    -a "show path set init"
 
 # config set <key> <value>
 function __skill_hub_is_config_set

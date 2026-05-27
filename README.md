@@ -90,7 +90,7 @@ rm bin/skill-hub-bin
 | `skill-hub add <skill> [project-dir]` | 在项目里创建指向该 skill 的符号链接 |
 | `skill-hub pull` | `git pull` 中心 skills 仓库 |
 | `skill-hub push [msg]` | `git add -A` + `commit` + `push` 中心 skills 仓库 |
-| `skill-hub config [show\|path\|set\|reset\|init]` | 查看/修改/重置持久化的路径配置 |
+| `skill-hub config [show\|path\|set\|init]` | 查看/修改/重新初始化持久化的路径配置 |
 | `skill-hub completion <bash\|zsh\|fish>` | 输出对应 shell 的 Tab 补全脚本 |
 | `skill-hub <flags>` | 仅 flag 时按"启动 Web"处理，flag 透传给二进制 |
 | `skill-hub <其它>` | 透传给真二进制，前台执行 |
@@ -175,7 +175,8 @@ skill-hub config             # = config show，查看当前配置 + 文件路径
 skill-hub config path        # 仅打印配置文件路径
 skill-hub config set skills_dir ~/skills          # 修改某一项
 skill-hub config set search_root ~/projects
-skill-hub config reset       # 删除配置文件，下次启动重新交互
+skill-hub config init                             # 重置 skills_dir / search_root，重新解析（TTY 下交互，否则用兜底）
+skill-hub config init --all                       # 连 global_dirs 一起清空再重新解析
 ```
 
 #### 用 flag / 环境变量临时覆盖
@@ -207,7 +208,7 @@ flag 和环境变量只是**临时覆盖**，不会写入配置文件。
 - 顶层动词：`list` / `add` / `pull` / `push` / `config` / `completion` / `--status` / `--stop` / `--log` / `--rebuild`
 - 启动 Web 时的 flag：`-skills` / `-search` / `-global` / `-config` / `-port`
 - `add <skill>` 的第一个参数从 `skill-hub __skills` 实时拉取，第二个参数补目录
-- `config <show|path|set|reset|init>`；`config set <key>` 进一步补 `skills_dir` / `search_root` / `global_dirs`
+- `config <show|path|set|init>`；`config set <key>` 进一步补 `skills_dir` / `search_root` / `global_dirs`
 - `completion <bash|zsh|fish>`
 
 ### 一次性加载到当前 shell

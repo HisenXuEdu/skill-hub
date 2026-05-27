@@ -2048,15 +2048,15 @@ const CMD_GROUPS = {
     },
     {
       parts: [{t:'bin', v:'skill-hub'}, {t:'sub', v:'config'}, {t:'sub', v:'init'}],
-      desc: 'Trigger the first-time interactive setup and persist the answers to the config file. Non-interactive use falls back to safe defaults.',
+      desc: 'Clear <code>skills_dir</code> / <code>search_root</code> and re-resolve them (interactive in a TTY, falls back to safe defaults otherwise). <code>global_dirs</code> is preserved.',
     },
     {
       parts: [{t:'bin', v:'skill-hub'}, {t:'sub', v:'config'}, {t:'sub', v:'set'}, {t:'arg', v:'<key>'}, {t:'arg', v:'<value>'}],
       desc: 'Update one key. Allowed keys: <code>skills_dir</code>, <code>search_root</code>, <code>global_dirs</code> (comma- or semicolon-separated for the last one).',
     },
     {
-      parts: [{t:'bin', v:'skill-hub'}, {t:'sub', v:'config'}, {t:'sub', v:'reset'}],
-      desc: 'Delete the config file. The next launch will prompt for paths again.',
+      parts: [{t:'bin', v:'skill-hub'}, {t:'sub', v:'config'}, {t:'sub', v:'init'}, {t:'flag', v:'--all'}],
+      desc: 'Reset every path (including <code>global_dirs</code>) and re-resolve. Without <code>--all</code>, only <code>skills_dir</code> and <code>search_root</code> are cleared.',
     },
   ],
   completion: [
