@@ -48,7 +48,7 @@ go build -o bin/skill-hub-bin .
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-skills` | First existing of `$SKILL_HUB_SKILLS`, `~/go/src/skills`, `~/skills`, `~/.codebuddy/skills` (last one is created if missing) | Central skill hub directory |
+| `-skills` | First existing of `$SKILL_HUB_SKILLS`, `~/go/src/skills`, `~/skills`, `~/.codebuddy/skills`; if none exists, falls back to `~/go/src/skills` (created on demand) | Central skill hub directory |
 | `-search` | First existing of `$SKILL_HUB_SEARCH`, `~/go/src`, `~/projects`, `~` | Root to scan for project bindings |
 | `-global` | `~/.codebuddy/skills` | Global skills directory |
 | `-port` | `9090` | HTTP server port |

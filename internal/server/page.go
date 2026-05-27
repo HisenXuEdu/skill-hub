@@ -1177,7 +1177,7 @@ body{
   <div class="drawer-header">
     <div>
       <div class="drawer-title" id="drawer-title">Paths</div>
-      <div class="drawer-subtitle">Where skill-hub looks for skills and project bindings. Saved changes apply immediately and are persisted to disk.</div>
+      <div class="drawer-subtitle">Where skill-hub looks for skills and project bindings. Saved changes apply immediately and are persisted to disk. Paths starting with <code style="font-family:var(--mono);font-size:11px;background:var(--surface-alt);padding:1px 5px;border-radius:3px">~</code> will be expanded to your home directory on save.</div>
     </div>
     <button class="btn-close" onclick="closeSettings()" aria-label="Close settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -1569,6 +1569,18 @@ async function saveSettings() {
   clearFieldError('globals');
   if (bad) return;
 
+  // 快照"提交前的当前值"，用于 toast 区分"真的有变化"vs"展开后等于现值"
+  // —— 没有这一步的话，输入 ~/foo（展开后等于现值）会跟"啥也没改但点了保存"
+  // 一样显示 "Paths updated"，让用户误以为"保存成功但我的输入丢了"。
+  const before = settingsCache ? {
+    skills_dir: settingsCache.skills_dir || '',
+    search_root: settingsCache.search_root || '',
+    global_dirs: (settingsCache.global_dirs || []).slice().sort().join('|'),
+  } : null;
+  // 用户输入是否包含 ~（用于展开提示）
+  const inputHasTilde = skills.startsWith('~') || search.startsWith('~') ||
+    globals.some(g => g.startsWith('~'));
+
   const btn = document.getElementById('btn-save');
   const label = btn.querySelector('span');
   const icon = btn.querySelector('svg');
@@ -1601,7 +1613,34 @@ async function saveSettings() {
     }
     settingsCache = data;
     fillSettingsForm(data);
-    showToast('Paths updated · scanner reloaded', 'success');
+
+    // 计算"真的变了吗" —— 跟提交前的快照逐字段比较
+    const after = {
+      skills_dir: data.skills_dir || '',
+      search_root: data.search_root || '',
+      global_dirs: (data.global_dirs || []).slice().sort().join('|'),
+    };
+    const changed = !before ||
+      before.skills_dir !== after.skills_dir ||
+      before.search_root !== after.search_root ||
+      before.global_dirs !== after.global_dirs;
+
+    let toastMsg, toastKind;
+    if (!changed && inputHasTilde) {
+      // 输入了 ~ 但展开后 == 当前值：明确告知"没变化"，避免"输入被吞了"的错觉
+      toastMsg = 'No changes · ~ expanded to current path';
+      toastKind = 'success';
+    } else if (!changed) {
+      toastMsg = 'No changes · already up to date';
+      toastKind = 'success';
+    } else if (inputHasTilde) {
+      toastMsg = 'Paths updated · ~ expanded to absolute path';
+      toastKind = 'success';
+    } else {
+      toastMsg = 'Paths updated · scanner reloaded';
+      toastKind = 'success';
+    }
+    showToast(toastMsg, toastKind);
     closeSettings();
     await loadSkills();
   } catch (e) {

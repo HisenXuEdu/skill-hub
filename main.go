@@ -132,7 +132,7 @@ func main() {
 //  3. 配置文件
 //  4. 交互式提示（仅当 stdin 是终端时；输入后写入配置文件）
 //     —— 仅对 skills_dir / search_root 提问；global_dirs 不交互，缺省即落在兜底/空。
-//  5. 兜底默认（仅非交互场景）：~/.codebuddy/skills、$HOME；global_dirs 默认 [defaultGlobal]
+//  5. 兜底默认（仅非交互场景）：~/go/src/skills、$HOME；global_dirs 默认 [defaultGlobal]
 //
 // 任意来源解出的"完整两个值"都会触发一次写盘（如果与文件里的不同），
 // 这样下次启动就直接走配置文件，不再提示。
@@ -168,7 +168,7 @@ func resolvePaths(flagSkills, flagSearch, flagGlobal, configPath, home, defaultG
 		} else {
 			// 非交互：用 $HOME 派生的兜底，避免后台启动直接挂掉
 			if skills == "" {
-				skills = filepath.Join(home, ".codebuddy", "skills")
+				skills = filepath.Join(home, "go", "src", "skills")
 				fmt.Fprintf(os.Stderr, "skill-hub: no skills_dir configured, falling back to %s\n", skills)
 				fmt.Fprintln(os.Stderr, "          run `skill-hub config` in a terminal to configure paths persistently.")
 			}
@@ -263,13 +263,17 @@ func absOrSelf(p string) string {
 func promptPaths(home, haveSkills, haveSearch string) (string, string, error) {
 	fmt.Fprintln(os.Stderr, "First-time setup: please provide two paths (press Enter to accept the suggested default).")
 
+	// skills 默认建议: ~/go/src/skills
+	// 历史候选 (~/skills, ~/.codebuddy/skills) 仍按"已存在优先"考虑，
+	// 这样老用户重新走交互配置时不会被默认值冲走他原来的目录；
+	// 但如果都不存在，统一兜底到 ~/go/src/skills（不再用 ~/.codebuddy/skills）。
 	suggestSkills := pickFirstExisting(
 		filepath.Join(home, "go", "src", "skills"),
 		filepath.Join(home, "skills"),
 		filepath.Join(home, ".codebuddy", "skills"),
 	)
 	if suggestSkills == "" {
-		suggestSkills = filepath.Join(home, ".codebuddy", "skills")
+		suggestSkills = filepath.Join(home, "go", "src", "skills")
 	}
 	suggestSearch := pickFirstExisting(
 		filepath.Join(home, "go", "src"),
