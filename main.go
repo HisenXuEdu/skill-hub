@@ -67,7 +67,9 @@ func main() {
 	// Subcommand dispatch
 	if len(args) > 0 {
 		switch args[0] {
-		case "list":
+		case "ls", "list":
+			// `ls` 是首选名（与 unix 习惯一致）；`list` 保留为别名，
+			// 避免老用户脚本 / muscle memory 一夜失效。
 			cmdList(sc)
 			return
 		case "add":
@@ -92,8 +94,17 @@ func main() {
 			}
 			cmdPush(sc.SkillHubDir, msg)
 			return
+		case "completion":
+			cmdCompletion(args[1:])
+			return
+		case "__skills":
+			// 隐藏子命令：每行一个 skill 名，专供 shell 补全脚本调用。
+			// 保持输出 100% 机器可读（无表头、无颜色、无前缀），
+			// 这样补全脚本可以直接 mapfile / IFS=$'\n' 读入。
+			cmdSkillNames(sc)
+			return
 		default:
-			fmt.Fprintf(os.Stderr, "unknown command %q\n\nAvailable commands: list, add, pull, push, config\n", args[0])
+			fmt.Fprintf(os.Stderr, "unknown command %q\n\nAvailable commands: ls, add, pull, push, config, completion\n", args[0])
 			os.Exit(1)
 		}
 	}
@@ -247,7 +258,7 @@ func absOrSelf(p string) string {
 // 已经从其它来源拿到的字段会跳过提问。
 //
 // 注意：所有提示性输出都打到 stderr，这样调用方即使把 stdout 重定向到
-// /dev/null（例如 launcher 脚本里的 `skill-hub list >/dev/null` 触发首次
+// /dev/null（例如 launcher 脚本里的 `skill-hub ls >/dev/null` 触发首次
 // setup）用户也仍能看到提问，不会出现"卡住没反应"的错觉。
 func promptPaths(home, haveSkills, haveSearch string) (string, string, error) {
 	fmt.Fprintln(os.Stderr, "First-time setup: please provide two paths (press Enter to accept the suggested default).")
@@ -553,3 +564,389 @@ func runGit(dir string, args ...string) {
 		log.Fatalf("git %s: %v", strings.Join(args, " "), err)
 	}
 }
+
+// cmdSkillNames 把当前可见的 skill 名按"每行一个"打印到 stdout。
+//
+// 与 `list` 的区别：list 是给人看的（含表头/序号/时间戳），
+// __skills 是给补全脚本读的，必须保持纯净。
+func cmdSkillNames(sc *scanner.Scanner) {
+	skills, err := sc.DiscoverSkills()
+	if err != nil {
+		// 不要把错误打到 stdout 污染补全，写 stderr 即可
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	sort.SliceStable(skills, func(i, j int) bool { return skills[i].Name < skills[j].Name })
+	for _, s := range skills {
+		fmt.Println(s.Name)
+	}
+}
+
+// cmdCompletion 输出指定 shell 的 tab 补全脚本。
+//
+// 用法：
+//
+//	skill-hub completion bash
+//	skill-hub completion zsh
+//	skill-hub completion fish
+//
+// 脚本运行时反过来调用 `skill-hub __skills` 获取最新 skill 名列表，
+// 因此用户切换 skills_dir / 增删 skill 不需要重新生成补全脚本。
+func cmdCompletion(args []string) {
+	shell := ""
+	if len(args) > 0 {
+		shell = args[0]
+	}
+	switch shell {
+	case "bash":
+		fmt.Print(bashCompletionScript)
+	case "zsh":
+		fmt.Print(zshCompletionScript)
+	case "fish":
+		fmt.Print(fishCompletionScript)
+	case "", "-h", "--help":
+		fmt.Fprintln(os.Stderr, "Usage: skill-hub completion <bash|zsh|fish>")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "Examples:")
+		fmt.Fprintln(os.Stderr, "  # Bash — 一次性加载到当前 shell:")
+		fmt.Fprintln(os.Stderr, "  source <(skill-hub completion bash)")
+		fmt.Fprintln(os.Stderr, "  # 持久化（用户级）:")
+		fmt.Fprintln(os.Stderr, "  skill-hub completion bash > ~/.local/share/bash-completion/completions/skill-hub")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "  # Zsh — 一次性:")
+		fmt.Fprintln(os.Stderr, "  source <(skill-hub completion zsh)")
+		fmt.Fprintln(os.Stderr, "  # 持久化（确保 ~/.zsh/completions 在 $fpath 中）:")
+		fmt.Fprintln(os.Stderr, "  skill-hub completion zsh > ~/.zsh/completions/_skill-hub")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "  # Fish:")
+		fmt.Fprintln(os.Stderr, "  skill-hub completion fish > ~/.config/fish/completions/skill-hub.fish")
+		if shell == "" {
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "unsupported shell %q (supported: bash, zsh, fish)\n", shell)
+		os.Exit(1)
+	}
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// 补全脚本。所有脚本都使用 `skill-hub __skills` 动态获取 skill 名，
+// 这样即使后续新增 skill 也无需重生成补全脚本。
+//
+// 为什么用 plain `skill-hub`（而不是 BIN）：被补全的命令就是用户实际敲下的
+// 那个名字，无论它来自 PATH 中的 symlink 还是手动安装；补全脚本里直接复用
+// 它能跟随用户的别名/重命名（`./install.sh --name sh`）。
+// ────────────────────────────────────────────────────────────────────────────
+
+// 顶层"动词"——既包含 launcher 自有命令，也包含真二进制的子命令。
+// 因为补全脚本同时服务这两层（launcher 把未识别的词透传给二进制），
+// 把它们合并在一处对用户来说就是"按 tab 看到的可用命令"。
+//
+//nolint:gochecknoglobals
+const bashCompletionScript = `# bash completion for skill-hub  -*- shell-script -*-
+#
+# 安装方式（任选其一）：
+#   - 一次性：source <(skill-hub completion bash)
+#   - 持久化：skill-hub completion bash > ~/.local/share/bash-completion/completions/skill-hub
+#
+# 设计：第一个词补"动词"，之后按动词进入子状态机。
+#   add <skill> [project-dir]   skill 列表实时来自 ` + "`" + `skill-hub __skills` + "`" + `
+#   config <show|path|set|reset|init>
+#   config set <skills_dir|search_root|global_dirs> <path>
+#   completion <bash|zsh|fish>
+
+_skill_hub_complete() {
+  local cur prev words cword
+  _get_comp_words_by_ref -n : cur prev words cword 2>/dev/null || {
+    # 老 bash 没有 _get_comp_words_by_ref，手动取
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+    words=("${COMP_WORDS[@]}")
+    cword=$COMP_CWORD
+  }
+
+  # 顶层动词集合
+  local verbs="ls list add pull push config completion --status --stop --log --rebuild --help -h"
+  # 启动 Web 时可用的 flag（位于命令前）
+  local flags="-skills -search -global -config -port"
+
+  # 取出第一个非 flag 的"动词"，决定后续补全策略
+  local i verb=""
+  for ((i=1; i<cword; i++)); do
+    case "${words[i]}" in
+      -*) continue ;;
+      *)  verb="${words[i]}"; break ;;
+    esac
+  done
+
+  # 当前正在打的就是第一个动词
+  if [[ -z "$verb" ]]; then
+    if [[ "$cur" == -* ]]; then
+      COMPREPLY=( $(compgen -W "$flags --help -h" -- "$cur") )
+    else
+      COMPREPLY=( $(compgen -W "$verbs" -- "$cur") )
+    fi
+    return 0
+  fi
+
+  case "$verb" in
+    add)
+      # 第一参数：skill 名；第二参数：目录
+      # 计算"在 add 之后已经填了几个参数"
+      local after=0 j
+      for ((j=i+1; j<cword; j++)); do
+        [[ "${words[j]}" == -* ]] && continue
+        after=$((after+1))
+      done
+      case "$after" in
+        0)
+          local skills
+          skills="$(skill-hub __skills 2>/dev/null)"
+          COMPREPLY=( $(compgen -W "$skills" -- "$cur") )
+          ;;
+        1)
+          # 项目目录
+          _filedir -d
+          ;;
+        *) COMPREPLY=() ;;
+      esac
+      ;;
+    config)
+      local sub=""
+      local j
+      for ((j=i+1; j<cword; j++)); do
+        case "${words[j]}" in
+          -*) continue ;;
+          *)  sub="${words[j]}"; break ;;
+        esac
+      done
+      if [[ -z "$sub" ]]; then
+        COMPREPLY=( $(compgen -W "show path set reset init" -- "$cur") )
+        return 0
+      fi
+      case "$sub" in
+        set)
+          # 找到 set 之后的位置
+          local after=0 k
+          for ((k=j+1; k<cword; k++)); do
+            [[ "${words[k]}" == -* ]] && continue
+            after=$((after+1))
+          done
+          case "$after" in
+            0) COMPREPLY=( $(compgen -W "skills_dir search_root global_dirs" -- "$cur") ) ;;
+            1) _filedir -d ;;
+            *) COMPREPLY=() ;;
+          esac
+          ;;
+        *) COMPREPLY=() ;;
+      esac
+      ;;
+    completion)
+      COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
+      ;;
+    push)
+      # push 后面是 commit message，自由文本；不补
+      COMPREPLY=()
+      ;;
+    list|ls|pull|--status|--stop|--log|--rebuild|--help|-h)
+      COMPREPLY=()
+      ;;
+    *)
+      # 未知词：尝试再补"动词集合"或文件
+      if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
+      else
+        _filedir
+      fi
+      ;;
+  esac
+}
+
+# 注册到 skill-hub 命令；同时兼容用户用 --name 改过的别名场景：
+# 用户若安装为别名（如 sh），可手动: complete -F _skill_hub_complete sh
+complete -F _skill_hub_complete skill-hub
+`
+
+//nolint:gochecknoglobals
+const zshCompletionScript = `#compdef skill-hub
+# zsh completion for skill-hub
+#
+# 安装方式（任选其一）：
+#   - 一次性：source <(skill-hub completion zsh)
+#   - 持久化：把本文件保存为 _skill-hub 放到 $fpath 任一目录，例如：
+#       mkdir -p ~/.zsh/completions
+#       skill-hub completion zsh > ~/.zsh/completions/_skill-hub
+#       # ~/.zshrc 中确保:  fpath=(~/.zsh/completions $fpath); autoload -U compinit && compinit
+
+_skill_hub() {
+  local -a verbs subcfg shells setkeys
+  verbs=(
+    'ls:列出 skills_dir 下所有 skill'
+    'list:ls 的别名'
+    'add:把 skill 软链到项目目录'
+    'pull:git pull skills 仓库'
+    'push:git add+commit+push skills 仓库'
+    'config:查看 / 修改持久化配置'
+    'completion:输出 shell 补全脚本'
+    '--status:查看后台 Web 服务状态'
+    '--stop:停止后台 Web 服务'
+    '--log:tail 日志'
+    '--rebuild:拉取最新代码并重新编译'
+    '--help:显示帮助'
+  )
+  subcfg=(show path set reset init)
+  shells=(bash zsh fish)
+  setkeys=(skills_dir search_root global_dirs)
+
+  local -a flags
+  flags=(
+    '-skills[skills 目录（覆盖配置文件）]:dir:_files -/'
+    '-search[扫描项目绑定的根目录]:dir:_files -/'
+    '-global[额外全局 skills 目录（逗号分隔）]:dirs'
+    '-config[配置文件路径]:file:_files'
+    '-port[Web UI 端口]:port'
+  )
+
+  # _arguments + 动作分发
+  _arguments -C \
+    "${flags[@]}" \
+    '1: :->verb' \
+    '*:: :->rest' \
+    && return 0
+
+  case $state in
+    verb)
+      _describe -t commands 'skill-hub command' verbs
+      ;;
+    rest)
+      case $words[1] in
+        add)
+          if (( CURRENT == 2 )); then
+            local -a skills
+            # 用 (f) 按行切；2>/dev/null 防止首次启动配置错误污染补全
+            skills=("${(@f)$(skill-hub __skills 2>/dev/null)}")
+            _describe -t skills 'skill' skills
+          elif (( CURRENT == 3 )); then
+            _files -/
+          fi
+          ;;
+        config)
+          if (( CURRENT == 2 )); then
+            _describe -t config 'config subcommand' subcfg
+          elif [[ $words[2] == set ]]; then
+            if (( CURRENT == 3 )); then
+              _describe -t setkey 'config key' setkeys
+            elif (( CURRENT == 4 )); then
+              _files -/
+            fi
+          fi
+          ;;
+        completion)
+          if (( CURRENT == 2 )); then
+            _describe -t shells 'shell' shells
+          fi
+          ;;
+        push)
+          # commit message：自由文本
+          ;;
+        *)
+          _files
+          ;;
+      esac
+      ;;
+  esac
+}
+
+# zsh 同时支持两种安装方式：
+#   1) 作为 _skill-hub 文件放入 $fpath：#compdef 行让 compinit 自动绑定
+#   2) source 到当前 shell：#compdef 不生效，需手动 compdef
+# 末尾这行在两种场景下都是幂等的，不会重复注册。
+if [[ -n $functions[compdef] ]]; then
+  compdef _skill_hub skill-hub
+fi
+`
+
+//nolint:gochecknoglobals
+const fishCompletionScript = `# fish completion for skill-hub
+#
+# 安装方式：
+#   skill-hub completion fish > ~/.config/fish/completions/skill-hub.fish
+
+# 辅助：拿到 cmd 中第一个非 flag 的"动词"
+function __skill_hub_verb
+    set -l cmd (commandline -opc)
+    for tok in $cmd[2..-1]
+        switch $tok
+            case '-*'
+                continue
+            case '*'
+                echo $tok
+                return 0
+        end
+    end
+    return 1
+end
+
+function __skill_hub_after_verb_count
+    set -l cmd (commandline -opc)
+    set -l verb $argv[1]
+    set -l seen 0 count 0
+    for tok in $cmd[2..-1]
+        if test $seen -eq 0
+            if test "$tok" = "$verb"
+                set seen 1
+            end
+            continue
+        end
+        switch $tok
+            case '-*'
+                continue
+            case '*'
+                set count (math $count + 1)
+        end
+    end
+    echo $count
+end
+
+# 顶层动词
+complete -c skill-hub -f -n "not __skill_hub_verb" -a ls     -d "List skills"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a list   -d "Alias of ls"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a add    -d "Bind skill to project"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a pull   -d "git pull skills repo"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a push   -d "git push skills repo"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a config -d "Manage config"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a completion -d "Generate shell completion"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a --status -d "Show server status"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a --stop   -d "Stop server"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a --log    -d "Tail server log"
+complete -c skill-hub -f -n "not __skill_hub_verb" -a --rebuild -d "Pull latest code and rebuild"
+
+# 启动 Web 用 flag（仅在还没敲动词时建议）
+complete -c skill-hub -f -n "not __skill_hub_verb" -l skills -d "Skills directory" -r
+complete -c skill-hub -f -n "not __skill_hub_verb" -l search -d "Search root" -r
+complete -c skill-hub -f -n "not __skill_hub_verb" -l global -d "Global skills dirs"
+complete -c skill-hub -f -n "not __skill_hub_verb" -l config -d "Config file path" -r
+complete -c skill-hub -f -n "not __skill_hub_verb" -l port   -d "Web UI port"
+
+# add <skill>
+complete -c skill-hub -f -n "test (__skill_hub_verb) = add; and test (__skill_hub_after_verb_count add) = 0" \
+    -a "(skill-hub __skills 2>/dev/null)" -d "skill"
+complete -c skill-hub -F -n "test (__skill_hub_verb) = add; and test (__skill_hub_after_verb_count add) = 1"
+
+# config <sub>
+complete -c skill-hub -f -n "test (__skill_hub_verb) = config; and test (__skill_hub_after_verb_count config) = 0" \
+    -a "show path set reset init"
+
+# config set <key> <value>
+function __skill_hub_is_config_set
+    set -l cmd (commandline -opc)
+    set -l verb (__skill_hub_verb) ; or return 1
+    test "$verb" = "config" ; or return 1
+    contains -- "set" $cmd ; or return 1
+    return 0
+end
+complete -c skill-hub -f -n "__skill_hub_is_config_set" -a "skills_dir search_root global_dirs"
+
+# completion <shell>
+complete -c skill-hub -f -n "test (__skill_hub_verb) = completion" -a "bash zsh fish"
+`

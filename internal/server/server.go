@@ -33,6 +33,10 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/skills", s.handleSkills)
 	mux.HandleFunc("/api/bindings", s.handleBindings)
 	mux.HandleFunc("/api/config", s.handleConfig)
+	mux.HandleFunc("/api/git/status", s.handleGitStatus)
+	mux.HandleFunc("/api/git/pull", s.handleGitPull)
+	mux.HandleFunc("/api/git/push", s.handleGitPush)
+	mux.HandleFunc("/api/git/diff", s.handleGitDiff)
 
 	addr := fmt.Sprintf(":%d", s.Port)
 	log.Printf("skill-hub listening on http://localhost%s", addr)

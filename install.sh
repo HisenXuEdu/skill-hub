@@ -132,8 +132,33 @@ EOF
   echo
   echo "Try:"
   echo "  ${CMD_NAME} --help"
-  echo "  ${CMD_NAME} list"
+  echo "  ${CMD_NAME} ls"
   echo "  ${CMD_NAME}            # 启动 Web UI"
+  echo
+  echo "Enable Tab completion (optional):"
+  # 提示按当前 shell 名给出最贴合的命令；自动识别 $SHELL
+  local curshell
+  curshell="$(basename "${SHELL:-bash}")"
+  case "${curshell}" in
+    zsh)
+      echo "  # zsh — 一次性加载到当前 shell:"
+      echo "  source <(${CMD_NAME} completion zsh)"
+      echo "  # 持久化:"
+      echo "  mkdir -p ~/.zsh/completions"
+      echo "  ${CMD_NAME} completion zsh > ~/.zsh/completions/_${CMD_NAME}"
+      echo "  # 确保 ~/.zshrc 里有: fpath=(~/.zsh/completions \$fpath); autoload -U compinit && compinit"
+      ;;
+    fish)
+      echo "  ${CMD_NAME} completion fish > ~/.config/fish/completions/${CMD_NAME}.fish"
+      ;;
+    *)
+      echo "  # bash — 一次性:"
+      echo "  source <(${CMD_NAME} completion bash)"
+      echo "  # 持久化:"
+      echo "  mkdir -p ~/.local/share/bash-completion/completions"
+      echo "  ${CMD_NAME} completion bash > ~/.local/share/bash-completion/completions/${CMD_NAME}"
+      ;;
+  esac
 }
 
 do_uninstall() {

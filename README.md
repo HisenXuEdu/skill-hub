@@ -5,7 +5,7 @@
 - **中心 skills 目录**：所有 skill 的真身（例如 `~/go/src/skills/`），每个 skill 是一个子目录
 - **项目绑定**：在项目根目录下直接创建符号链接指向 skill（也兼容老路径 `.codebuddy/skills/` 和 `.claude/skills/`）
 - **Web UI**：浏览器里查看哪些项目绑定了哪些 skill，并能一键解绑
-- **CLI**：`skill-hub list` / `skill-hub add <skill> [project-dir]`
+- **CLI**：`skill-hub ls` / `skill-hub add <skill> [project-dir]`
 
 依赖：仅 Go 标准库 + macOS/Linux 系统命令。
 
@@ -36,7 +36,7 @@ cd skill-hub
 
 ```bash
 skill-hub --help
-skill-hub list
+skill-hub ls
 skill-hub             # 启动 Web UI
 ```
 
@@ -84,11 +84,14 @@ rm bin/skill-hub-bin
 | `skill-hub --status` | 查看后台运行状态 |
 | `skill-hub --stop` | 停止后台进程 |
 | `skill-hub --log` | `tail -f` 后台日志（`/tmp/skill-hub.log`） |
-| `skill-hub --rebuild` | 重新编译 `skill-hub-bin` |
+| `skill-hub --rebuild` | 拉取 skill-hub 仓库最新代码后重新编译 `skill-hub-bin`（脏工作区会自动跳过 pull） |
 | `skill-hub --help` | 显示帮助 |
-| `skill-hub list` | 列出中心 skills 目录下的所有 skill |
+| `skill-hub ls` | 列出中心 skills 目录下的所有 skill（`list` 是别名） |
 | `skill-hub add <skill> [project-dir]` | 在项目里创建指向该 skill 的符号链接 |
-| `skill-hub config [show\|path\|set\|reset]` | 查看/修改/重置持久化的路径配置 |
+| `skill-hub pull` | `git pull` 中心 skills 仓库 |
+| `skill-hub push [msg]` | `git add -A` + `commit` + `push` 中心 skills 仓库 |
+| `skill-hub config [show\|path\|set\|reset\|init]` | 查看/修改/重置持久化的路径配置 |
+| `skill-hub completion <bash\|zsh\|fish>` | 输出对应 shell 的 Tab 补全脚本 |
 | `skill-hub <flags>` | 仅 flag 时按"启动 Web"处理，flag 透传给二进制 |
 | `skill-hub <其它>` | 透传给真二进制，前台执行 |
 
@@ -113,7 +116,7 @@ skill-hub
 按修改时间倒序展示，带序号和最后修改时间：
 
 ```bash
-skill-hub list
+skill-hub ls
 # Skills in /Users/hisen/go/src/skills:
 #
 # #  NAME                             MODIFIED
@@ -124,6 +127,8 @@ skill-hub list
 # 4  skill-creator                    2026-04-15 11:43:16
 # 5  mysql-cli                        2026-04-15 11:42:40
 ```
+
+> `skill-hub list` 仍可使用，是 `ls` 的别名。
 
 ### 绑定 skill 到项目
 
@@ -145,7 +150,7 @@ Added skill "pdf" → /Users/hisen/projects/my-app/pdf
 
 #### 首次启动会交互式让你输入两个路径
 
-第一次跑 `skill-hub`（或 `skill-hub list`、`skill-hub config show` 之外的任何命令）时，会在终端里弹出问答：
+第一次跑 `skill-hub`（或 `skill-hub ls`、`skill-hub config show` 之外的任何命令）时，会在终端里弹出问答：
 
 ```
 First-time setup: please provide two paths (press Enter to accept the suggested default).
@@ -192,6 +197,51 @@ flag 和环境变量只是**临时覆盖**，不会写入配置文件。
 | `-port` | Web UI 端口（默认 `9090`） |
 
 **优先级**（高到低）：命令行 flag → 环境变量 → 配置文件 → 交互式提示 → 兜底默认（`~/.codebuddy/skills` / `$HOME`，仅非交互场景如 CI）。
+
+---
+
+## Tab 补全
+
+`skill-hub completion <shell>` 会输出对应 shell 的补全脚本，支持 **bash / zsh / fish**。补全覆盖：
+
+- 顶层动词：`list` / `add` / `pull` / `push` / `config` / `completion` / `--status` / `--stop` / `--log` / `--rebuild`
+- 启动 Web 时的 flag：`-skills` / `-search` / `-global` / `-config` / `-port`
+- `add <skill>` 的第一个参数从 `skill-hub __skills` 实时拉取，第二个参数补目录
+- `config <show|path|set|reset|init>`；`config set <key>` 进一步补 `skills_dir` / `search_root` / `global_dirs`
+- `completion <bash|zsh|fish>`
+
+### 一次性加载到当前 shell
+
+```bash
+# bash
+source <(skill-hub completion bash)
+
+# zsh
+source <(skill-hub completion zsh)
+
+# fish
+skill-hub completion fish | source
+```
+
+### 持久化
+
+```bash
+# bash（用户级）
+mkdir -p ~/.local/share/bash-completion/completions
+skill-hub completion bash > ~/.local/share/bash-completion/completions/skill-hub
+
+# zsh（确保 fpath 包含该目录）
+mkdir -p ~/.zsh/completions
+skill-hub completion zsh > ~/.zsh/completions/_skill-hub
+# ~/.zshrc 里：
+#   fpath=(~/.zsh/completions $fpath)
+#   autoload -U compinit && compinit
+
+# fish
+skill-hub completion fish > ~/.config/fish/completions/skill-hub.fish
+```
+
+> 补全脚本里通过 `skill-hub __skills` 动态获取 skill 名，所以新增/重命名 skill **无需重新生成补全脚本**。
 
 ---
 

@@ -7,9 +7,9 @@
 #   skill-hub --stop       # 停止后台进程
 #   skill-hub --status     # 查看运行状态
 #   skill-hub --log        # tail 后台日志
-#   skill-hub --rebuild    # 重新编译真二进制（skill-hub-bin）
+#   skill-hub --rebuild    # 拉取 skill-hub 仓库最新代码后再重新编译并热替换
 #   skill-hub <subcmd> ... # 其它一律透传给真二进制（前台运行）
-#                          # 例如: skill-hub list / skill-hub add pdf / skill-hub config
+#                          # 例如: skill-hub ls / skill-hub add pdf / skill-hub config
 
 set -u
 
@@ -28,6 +28,9 @@ PORT=9090
 URL="http://localhost:${PORT}"
 LOG="/tmp/skill-hub.log"
 PIDFILE="/tmp/skill-hub.pid"
+
+# have: 测试某个命令是否存在；脚本里多处用它做能力嗅探
+have() { command -v "$1" >/dev/null 2>&1; }
 
 is_listening() {
   lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1
@@ -95,6 +98,7 @@ ensure_binary() {
 
 cmd_rebuild() {
   echo "rebuilding ${BIN} ..."
+  pull_self || true   # 失败不终止：本地代码也许已是想要的版本
   build_binary || return 1
   echo "rebuilt: ${BIN}"
   # 如果服务在运行，自动重启使新二进制生效
@@ -102,6 +106,45 @@ cmd_rebuild() {
     echo "restarting service..."
     cmd_stop
     cmd_start
+  fi
+}
+
+# pull_self: 在 SRC_DIR 里执行 git pull，用于 --rebuild 时拉最新代码。
+#
+# 设计原则——"安静地做对的事，不悄悄破坏用户工作树":
+#   1. 不是 git 仓库 → 直接跳过（用户可能是 release tarball 安装）
+#   2. 工作区脏 / 暂存区有改动 → 跳过，提示用户，不强行 pull
+#   3. 当前分支没有上游 → 跳过，提示
+#   4. 默认 --ff-only：避免悄悄产生 merge commit
+#   5. 网络失败等 → 返回非零，但调用方 (cmd_rebuild) 不会因此中止整个 rebuild
+pull_self() {
+  if ! have git; then
+    echo "  (git not found, skipping self update)"
+    return 0
+  fi
+  if [[ ! -d "${SRC_DIR}/.git" ]]; then
+    echo "  (${SRC_DIR} is not a git checkout, skipping self update)"
+    return 0
+  fi
+
+  # 工作区脏 → 不动它
+  if ! ( cd "${SRC_DIR}" && git diff --quiet && git diff --cached --quiet ) >/dev/null 2>&1; then
+    echo "  (working tree has local changes, skipping git pull — commit/stash first if you want updates)"
+    return 0
+  fi
+
+  # 当前分支没有上游 → 没法 pull
+  if ! ( cd "${SRC_DIR}" && git rev-parse --abbrev-ref --symbolic-full-name '@{u}' ) >/dev/null 2>&1; then
+    echo "  (current branch has no upstream, skipping git pull)"
+    return 0
+  fi
+
+  echo "==> pulling latest skill-hub source in ${SRC_DIR}"
+  if ( cd "${SRC_DIR}" && git pull --ff-only ); then
+    return 0
+  else
+    echo "  warn: git pull failed, continuing with current source"
+    return 1
   fi
 }
 
