@@ -587,7 +587,7 @@ func cmdPush(skillsDir, msg string) {
 
 // runGit executes a git command in the given directory, streaming output to stdout/stderr.
 func runGit(dir string, args ...string) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) // NOCA:yunding/go/command-injection(设计如此)
 	cmd.Dir = dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

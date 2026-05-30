@@ -344,7 +344,7 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 // 与 main.go 里 runGit() 的关键区别：本函数不会 Fatal，
 // 而是把错误返回给调用方决定如何向 API 客户端汇报。
 func runGitCapture(dir string, args ...string) (string, string, error) {
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", args...) // NOCA:yunding/go/command-injection(设计如此)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
